@@ -9,6 +9,7 @@ function resetPivot() {
   dragField=null;
   refreshPanel();
 }
+function matchesPivotFilters(row,spec){return spec.filters.every(f=>f.keep===null||f.keep.has(filterValue(row,f.field)));}
 function filterValue(row, field) {return label(row[field]);}
 function fieldTitle(item) {return headers[item.field];}
 function metricTitle(item) {return fieldTitle(item)+' · '+pivotOps[item.op];}
@@ -153,7 +154,7 @@ function computeCube(source,spec,subtotals,totals){
   const unit=quantity?headers.findIndex(h=>['单位','计量单位'].includes(h)):-1;
   let matched=0;
   for(const row of source){
-    if(!spec.filters.every(f=>f.keep===null||f.keep.has(filterValue(row,f.field))))continue;
+    if(!matchesPivotFilters(row,spec))continue;
     matched++;
     if(unit>=0)units.add(filterValue(row,unit));
     const r=groupParts(row,spec.rows), c=groupParts(row,spec.columns);
@@ -278,6 +279,7 @@ function renderPivot(){
 }
 function setMode(usePivot){
   pivotMode=usePivot;
+  byId('resultXlsx').textContent=usePivot?'导出透视汇总 XLSX':'导出分析结果 XLSX';
   byId('pivotPanel').hidden=!usePivot;
   document.querySelectorAll('.quickConfig').forEach(n=>n.hidden=usePivot);
   byId('workMode').value=usePivot?'pivot':'quick';
@@ -295,7 +297,7 @@ function showDetails(spec,rowParts,colParts,metric){
   const rows=[], keyMatch=(r,fields,parts)=>parts.every((v,i)=>filterValue(r,fields[i].field)===v);
   let participating=0;
   records.forEach((r,i)=>{
-    if(!spec.filters.every(f=>f.keep===null||f.keep.has(filterValue(r,f.field))))return;
+    if(!matchesPivotFilters(r,spec))return;
     if(!keyMatch(r,spec.rows,rowParts)||!keyMatch(r,spec.columns,colParts))return;
     const value=r[metric.field];
     if(metric.op==='rows'||(metric.op==='count'?present(value):number(value)!==null))participating++;

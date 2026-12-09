@@ -20,7 +20,7 @@ def main():
             parser.error("请选择 .xlsx 或 .csv 文件")
         embedded = {"name": args.input.name, "base64": base64.b64encode(args.input.read_bytes()).decode("ascii")}
     page = (ASSETS / "studio.html").read_text(encoding="utf-8")
-    for filename in ("vendor/excel.min.js", "vendor/chart.min.js", "pivot.js", "studio.js"):
+    for filename in ("vendor/excel.min.js", "vendor/chart.min.js", "formula.js", "xlsx.js", "pivot.js", "studio.js"):
         script = (ASSETS / filename).read_text(encoding="utf-8")
         page = page.replace(f'<script src="{filename}"></script>', '<script>\n' + script + '\n</script>')
     licenses = "\n\n".join(f.read_text(encoding="utf-8") for f in sorted((ASSETS / "vendor").glob("*.LICENSE")))

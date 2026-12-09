@@ -55,6 +55,7 @@ function clearOutput(msg='') {
   closeDetails();
   if(chart) chart.destroy();
   chart=null; exportRows=[];
+  byId('resultXlsx').disabled=true;
   byId('msg').textContent=msg; byId('stats').textContent='';byId('meta').textContent='';
   byId('table').replaceChildren();byId('note').textContent='';
   byId('csv').disabled=byId('png').disabled=true;
@@ -64,7 +65,8 @@ function openStudio() {
   byId('studio').hidden = false;
 }
 function clearFields() {
-  headers=[];records=[];resetPivot();
+  headers=[];records=[];formulas=[];baseWidth=0;byId('formulaList').replaceChildren();
+  byId('addFormula').disabled=byId('rowsXlsx').disabled=true;resetPivot();
   for (const id of ['x','y','yRight','series','filter','match']) options(id, []);
   byId('fields').hidden = true;
   byId('filterWrap').hidden = true;
@@ -95,7 +97,7 @@ async function importFile(item) {
 async function changeSheet() {
   if(!file||!file.name.toLowerCase().endsWith('.xlsx'))return;
   if(activeSheet!==null && headers.length)sheetViews.set(activeSheet,{
-    header:Number(byId('headrow').value),layout,sub:byId('subTotals').checked,total:byId('grandTotals').checked
+    header:Number(byId('headrow').value),formulas,layout,sub:byId('subTotals').checked,total:byId('grandTotals').checked
   });
   activeSheet=null;
   const name=byId('sheet').value, saved=sheetViews.get(name);
@@ -127,13 +129,14 @@ function loadMatrix(data,saved) {
   matrix=data;
   byId('headrow').max=Math.max(1,data.length);
   byId('headrow').value=saved?saved.header:inferHeader(data)+1;
-  setHeader();
+  setHeader(saved?.formulas || []);
   if(saved && headers.length){
     layout=saved.layout;byId('subTotals').checked=saved.sub;byId('grandTotals').checked=saved.total;
     changed();
   }
 }
-function setHeader() {
+function setHeader(definitions=[]) {
+  formulas=definitions;
   const idx=Number(byId('headrow').value)-1;
   headers=[];records=[];
   if(!Number.isInteger(idx)||!matrix[idx]?.some(present)){clearFields();clearOutput('请选择包含字段名称的表头行。');return;}
@@ -144,6 +147,8 @@ function setHeader() {
     let name=base, suffix=2;while(used.has(name))name=base+' ('+(suffix++)+')';
     used.add(name);return name;
   });
+  baseWidth=width;
+  byId('addFormula').disabled=byId('rowsXlsx').disabled=false;
   byId('fields').hidden = false;
   byId('fieldCount').textContent = '查看当前工作表的 ' + headers.length + ' 个字段';
   byId('fieldNames').textContent = headers.join('、');
@@ -157,6 +162,7 @@ function setHeader() {
     numeric[i]=sample.length>0&&sample.filter(v=>number(v)!==null).length/sample.length>=.8;
     dates[i]=sample.length>0&&sample.every(v=>v instanceof Date || /^\d{4}[-/]\d{1,2}[-/]\d{1,2}(?:\s.*)?$/.test(String(v)));
   });
+  updateCalculatedRows();
   resetPivot();
   const fields=headers.map((h,i)=>[i,h]), optional=[[-1,'无'],...fields];
   const x=Math.max(0,numeric.findIndex(v=>!v)), y=numeric.findIndex((v,i)=>v&&i!==x);
@@ -167,12 +173,12 @@ function setHeader() {
   byId('kind').value='auto';byId('bin').value='';byId('agg').value=y<0?'count':'sum';
   byId('order').value='x';byId('trend').checked=true;setFilters();
 }
-function setFilters(){
+function setFilters(keep=new Set()){
   const i=Number(byId('filter').value);
   byId('filterWrap').hidden=i<0;
   const values=i<0?[]:[...new Set(records.map(r=>label(r[i])))].sort(compare);
-  options('match',values.map(v=>[v,v]));
-  byId('match').selectedIndex=-1;
+  options('match',[...new Set([...values,...keep])].map(v=>[v,v]));
+  for(const option of byId('match').options)option.selected=keep.has(option.value);
   render();
 }
 function compare(a,b){return String(a).localeCompare(String(b),'zh-CN',{numeric:true});}
@@ -296,6 +302,18 @@ function showTable(cols,rows,decorate){
   }
   page(0);
   exportRows=[cols,...rows];
+  byId('resultXlsx').disabled=!rows.length;
+}
+function quickFilter(){
+  const field=Number(byId('filter').value);
+  const selected=new Set(Array.from(byId('match').selectedOptions,option=>option.value));
+  return row=>field<0||selected.size===0||selected.has(label(row[field]));
+}
+function exportDetails(){
+  const matches=pivotMode ? row=>matchesPivotFilters(row,layout) : quickFilter();
+  const rows=[['原表行号',...headers]];
+  records.forEach((row,i)=>{if(matches(row))rows.push([sourceRows[i],...row]);});
+  downloadWorkbook(rows,'筛选后明细');
 }
 function render(){
   if(pivotMode){renderPivot();return;}
@@ -314,9 +332,7 @@ function render(){
   byId('trendWrap').hidden=!scatter;byId('pivotOpts').hidden=scatter;
   byId('binWrap').hidden=scatter||!numeric[x]||op==='raw';
   const bin=byId('binWrap').hidden?0:Number(byId('bin').value);
-  const f=Number(byId('filter').value);
-  const selected=new Set(Array.from(byId('match').selectedOptions,option=>option.value));
-  const rows=records.filter(r=>f<0||selected.size===0||selected.has(label(r[f])));
+  const rows=records.filter(quickFilter());
   if(bin<0){clearOutput('分段宽度须为正数，或留空。');return;}
   const aggRight=byId('rightAgg');
   if(op==='raw'&&!aggRight.disabled){aggRight.dataset.saved=aggRight.value;aggRight.value='raw';aggRight.disabled=true;}
@@ -350,6 +366,9 @@ function csvCell(v){
   return '"'+text.replaceAll('"','""')+'"';
 }
 function saveCsv(rows,name){save(new Blob(['\uFEFF',rows.map(r=>r.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}),name);}
+setupFormulaEditor();
+byId('rowsXlsx').onclick=exportDetails;
+byId('resultXlsx').onclick=()=>downloadWorkbook(exportRows,pivotMode?'透视汇总':'分析结果');
 byId('csv').onclick=()=>saveCsv(exportRows,'分析结果.csv');
 byId('png').onclick=()=>{
   const src=byId('plot'), out=document.createElement('canvas');
@@ -361,7 +380,7 @@ byId('png').onclick=()=>{
 };
 byId('file').onchange=e=>{const item=e.target.files[0];if(item)importFile(item);e.target.value='';};
 byId('clearMatch').onclick=()=>{byId('match').selectedIndex=-1;render();};
-byId('sheet').onchange=changeSheet;byId('headrow').onchange=setHeader;
+byId('sheet').onchange=changeSheet;byId('headrow').onchange=()=>setHeader();
 byId('workMode').onchange=e=>setMode(e.target.value==='pivot');
 byId('fieldSearch').oninput=refreshList;
 byId('subTotals').onchange=byId('grandTotals').onchange=render;
@@ -382,7 +401,7 @@ byId('billDemo').onclick=()=>{
   changed();
 };
 byId('pick').onclick=()=>byId('file').click();
-byId('demo').onclick=demo;byId('filter').onchange=setFilters;
+byId('demo').onclick=demo;byId('filter').onchange=()=>setFilters();
 for(const id of ['x','y','yRight','rightAgg','rightType','kind','series','agg','order','bin','match','trend'])byId(id).onchange=render;
 Chart.defaults.font.family='Inter, Microsoft YaHei, sans-serif';
 Chart.defaults.color='#49635c';Chart.defaults.borderColor='#e1e8e4';
